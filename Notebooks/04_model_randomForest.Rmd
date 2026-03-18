@@ -1,0 +1,100 @@
+---
+title: "Random Forest Model"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## 1. Introduction
+The objective of this notebook is to implement and evaluate a Random Forest classifier.
+
+Key aspects of this implementation:
+* **Feature Set**: ELO ratings, rating difference, and time controls, moves number.
+* **Pre-processing**: Data has been centered and scaled in the preparation phase to 
+  ensure all features contribute equally to distance calculations.
+  
+## 2. Loading libraries and data 
+```{r, include=FALSE}
+library(caret)      
+library(randomForest)
+library(dplyr)     
+
+# Loading pre-scaled datasets
+train_scaled <- readRDS("../Data/scaledData_train.rds")
+test_scaled  <- readRDS("../Data/scaledData_test.rds")
+
+```
+
+## 3. Training the model
+```{r}
+# Define a 5-fold cross-validation strategy
+rf_control <- trainControl(method = "cv", number = 5)
+
+# Train the Random Forest model
+# 'mtry' is the main hyperparameter: the number of variables randomly sampled at each split
+rf_fit <- train(result ~ ., 
+                data = train_scaled, 
+                method = "rf", 
+                trControl = rf_control,
+                ntree = 100,      # Number of trees in the forest
+                importance = TRUE, # Calculate feature importance
+                tuneLength = 3)    # Test 3 different values for mtry
+
+# Save the final model object
+saveRDS(rf_fit, "../Models/rf_model_final.rds")
+
+# Display the training summary
+print(rf_fit)
+```
+**Observation:** Surprisingly, the initial Random Forest implementation yielded an accuracy of 59.76%, underperforming compared to the simpler Decision Tree model (62.69%). This performance drop is likely due to the 'mtry' hyperparameter being too restrictive (mtry=2), which forced the algorithm to ignore the dominant 'rating_diff' feature in many of its individual trees. 
+
+## Re-training the model forcing mtry > 2 and 500trees
+```{r}
+
+# Define a specific grid to force the model to use all predictors
+# Testing mtry = 3 and mtry = 4 to find the absolute maximum
+rf_grid <- expand.grid(mtry = c(3, 4))
+
+# Train the high-complexity Random Forest
+rf_fit_complex <- train(result ~ ., 
+                        data = train_scaled, 
+                        method = "rf", 
+                        trControl = rf_control,
+                        tuneGrid = rf_grid,
+                        ntree = 500,      # Five times more trees for stability
+                        importance = TRUE) # Calculate feature importance
+
+# Display the improved results
+print(rf_fit_complex)
+```
+
+## Visualizing Result
+
+```{r}
+
+# Make predictions on the test set using the complex RF model
+rf_preds <- predict(rf_fit_complex, newdata = test_scaled)
+
+# Create the confusion matrix
+conf_matrix_rf <- confusionMatrix(rf_preds, test_scaled$result)
+
+# Plot the fourfold plot for visual comparison
+fourfoldplot(conf_matrix_rf$table, color = c("#CC6666", "#99CC99"),
+             conf.level = 0, margin = 1, 
+             main = "Confusion Matrix: Random Forest Performance")
+
+```
+
+Despite its high computational complexity, the Random Forest model reached a plateau in performance.
+* **Overall Accuracy:** The model achieved an accuracy of 59.32%. This is notably lower than the Decision Tree (62.69%) and k-NN (62.43%), confirming that for this specific dataset, "more complex" does not mean "more accurate".
+* **Kappa Statistic:** A value of 0.182 indicates only a "slight" to "fair" level of agreement. This drop suggests that the ensemble method struggled to find a clearer signal than the individual tree.
+* **Hyperparameter Tuning:** The optimal configuration was found at mtry = 2, as forcing the model to consider all 4 variables (mtry = 4) actually introduced more noise and reduced accuracy to 59.13%.
+
+The result highlights that the relationship between chess ratings and game outcomes is relatively linear and direct, leaving little room for the non-linear interactions that Random Forest is designed to capture.
+
+# Saving the random forest model
+```{r}
+saveRDS(rf_fit, "../Models/rf_model_final.rds")
+```

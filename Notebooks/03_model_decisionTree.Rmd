@@ -1,0 +1,100 @@
+---
+title: "Decision Tree model"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## 1. Introduction
+The objective of this notebook is to implement and evaluate a Decision Tree classifier using the rpart algorithm.
+
+Key aspects of this implementation:
+* **Feature Set**: ELO ratings, rating difference, and time controls, moves number.
+* **Pre-processing**: Data has been centered and scaled in the preparation phase to 
+  ensure all features contribute equally to distance calculations.
+  
+## 2. Loading libraries and data 
+```{r, include=FALSE}
+library(caret)      
+library(rpart)     
+library(rpart.plot) 
+library(dplyr)      
+
+# Loading pre-scaled datasets
+train_scaled <- readRDS("../Data/scaledData_train.rds")
+test_scaled  <- readRDS("../Data/scaledData_test.rds")
+
+```
+
+## 3. Training the tree model in search for optimal complexity parameter
+```{r}
+
+set.seed(101)
+
+# Configuration for Cross-Validation
+# 5-fold CV splits the data into 5 parts, training on 4 and validating on 1
+tree_control <- trainControl(method = "cv", number = 5)
+
+# tuneLength = 10 allows the model to test 10 different complexity parameters (cp)
+tree_fit <- train(result ~ ., 
+                  data = train_scaled, 
+                  method = "rpart", 
+                  trControl = tree_control,
+                  tuneLength = 10)
+
+# Save the trained model object for future comparison in the final analysis
+saveRDS(tree_fit, "../Models/tree_model_final.rds")
+
+# Display the summary of the training process and the optimal complexity parameter
+print(tree_fit)
+
+```
+# Visualizing Results
+```{r plot-tree, fig.height=8, fig.width=10}
+# Generate a professional visualization of the decision tree
+# 'type = 4' displays labels for all nodes
+# 'extra = 101' shows the number of observations and the probability of each class
+# 'under = TRUE' places the node count below the node
+# 'box.palette = "RdYlGn"' uses a Red-Yellow-Green scale for intuitive win probabilities
+rpart.plot(tree_fit$finalModel, 
+           type = 4, 
+           extra = 101, 
+           under = TRUE, 
+           cex = 0.8, 
+           box.palette = "RdYlGn",
+           main = "Decision Tree model")
+
+```
+
+# Assess performance
+```{r}
+# Use the test set to make predictions
+tree_preds <- predict(tree_fit, newdata = test_scaled)
+
+# Generate the confusion matrix to evaluate accuracy and other metrics
+conf_matrix_tree <- confusionMatrix(tree_preds, test_scaled$result)
+
+# Print the results
+print(conf_matrix_tree)
+```
+
+```{r}
+
+# Visualizing the final confusion matrix 
+fourfoldplot(conf_matrix_tree$table, color = c("#CC6666", "#99CC99"),
+             conf.level = 0, margin = 1, main = "Confusion Matrix: Predicted vs Actual")
+
+```
+
+**Overall Accuracy:** The model achieved a baseline accuracy of 62.69%
+**No Information Rate (NIR):** At 52.98%, our model outperforms a "naive" classifier that would simply guess the majority class (White wins) every time.
+**Kappa Statistic:** A value of 0.248 confirms a "fair" level of agreement. While modest, this score validates that the hierarchical rules identified by the tree—predominantly centered around rating differences—hold real predictive power in determining game outcomes.
+
+**Bias Observation:** Similar to the k-NN model, there is a visible disparity between Specificity (67.95%) and Sensitivity (56.77%). The model remains more accurate at identifying White wins (Reference 1-0), successfully predicting 6,643 cases correctly. This reinforces the conclusion that the first-move advantage for White creates a more predictable statistical signal for the algorithm to follow.
+
+# Saving the tree-model
+```{r}
+saveRDS(tree_fit, "../Models/tree_model_final.rds")
+```

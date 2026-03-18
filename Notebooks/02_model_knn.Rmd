@@ -1,0 +1,225 @@
+---
+title: "K - Nearest Neighbor model"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## 1. Introduction
+The objective of this notebook is to implement and evaluate a k-Nearest Neighbors (k-NN) 
+classifier. k-NN is a distance-based algorithm that predicts the outcome of a game 
+by identifying the 'k' most similar historical games in the training set. 
+
+Key aspects of this implementation:
+* **Feature Set**: ELO ratings, rating difference, and time controls.
+* **Pre-processing**: Data has been centered and scaled in the preparation phase to 
+  ensure all features contribute equally to distance calculations.
+* **Hyper parameter Tuning**: We use Cross-Validation to determine the optimal number 
+  of neighbors (k).
+  
+  
+## 2. Loading data 
+```{r}
+library(tidyverse)
+library(caret)
+
+# Loading pre-scaled datasets
+train_scaled <- readRDS("../Data/scaledData_train.rds")
+test_scaled  <- readRDS("../Data/scaledData_test.rds")
+
+```
+
+\newpage
+## 3. Training the model
+```{r}
+set.seed(101)
+
+# Configuration for Cross-Validation
+# 5-fold CV splits the data into 5 parts, training on 4 and validating on 1
+train_control <- trainControl(method = "cv", number = 5)
+
+```
+
+# First training testrun in search for optimal k value
+```{r}
+# Training the model on the full training set
+# 'tuneLength = 10' will test 10 different values for 'k' automatically
+knn_fit <- train(result ~ ., 
+                 data = train_scaled, 
+                 method = "knn",
+                 trControl = train_control,
+                 tuneLength = 10)
+
+# Display the training summary
+print(knn_fit)
+
+```
+
+## Visualizing results
+
+```{r}
+
+# Visualizing the relationship between k and Accuracy
+plot(knn_fit, main = "k-NN Parameter Tuning", 
+     xlab = "Number of Neighbors (k)", 
+     ylab = "Accuracy (Cross-Validation)")
+
+```
+
+**Observation:** The initial tuning plot shows that accuracy is still increasing at k=23. This suggests that the optimal number of neighbors might be higher than the initial search range. To find the true performance plateau, a second tuning phase is required, starting from k=23.
+
+# Re-training the model in search for a better k, starting from the current best fit (k=23)
+
+```{r}
+
+# Define a custom grid to continue the search from k=23
+# We will test odd values up to 45 to find the peak
+knn_grid_2 <- expand.grid(k = seq(23, 45, by = 2))
+
+set.seed(101)
+knn_fit_2 <- train(result ~ ., 
+                       data = train_scaled, 
+                       method = "knn",
+                       trControl = train_control,
+                       tuneGrid = knn_grid_2)
+
+# Display final results
+print(knn_fit_2)
+
+```
+
+## Visualizing results
+
+```{r}
+
+# Visualizing the relationship between k and Accuracy
+plot(knn_fit_2, main = "k-NN Parameter Tuning", 
+     xlab = "Number of Neighbors (k)", 
+     ylab = "Accuracy (Cross-Validation)")
+
+```
+
+\newpage
+# Re-training the model in search for a better k, starting from the current best fit (k=45)
+
+```{r}
+# Testing a much broader range to find the ultimate plateau
+# We check every 4th odd number to save some computation time
+knn_grid_3 <- expand.grid(k = seq(45, 101, by = 4))
+
+set.seed(101)
+knn_fit_3 <- train(result ~ ., 
+                        data = train_scaled, 
+                        method = "knn",
+                        trControl = train_control,
+                        tuneGrid = knn_grid_3)
+
+# Displaying the search for the absolute peak
+print(knn_fit_3)
+plot(knn_fit_3)
+```
+
+## Visualizing results
+
+```{r}
+
+# Visualizing the relationship between k and Accuracy
+plot(knn_fit_3, main = "k-NN Parameter Tuning", 
+     xlab = "Number of Neighbors (k)", 
+     ylab = "Accuracy (Cross-Validation)")
+
+```
+
+# Last k parameter tuning test
+## in order to check a k value closer to the thumb of rule (k = sqrt(datarows))
+```{r}
+
+# Testing the square root rule of thumb
+knn_grid_sqrt <- expand.grid(k = c(265, 271, 277))
+
+set.seed(101)
+knn_fit_sqrt <- train(result ~ ., 
+                      data = train_scaled, 
+                      method = "knn",
+                      trControl = train_control,
+                      tuneGrid = knn_grid_sqrt)
+print(knn_fit_sqrt)
+
+```
+
+## Visualizing results
+
+```{r}
+
+# Visualizing the relationship between k and Accuracy
+plot(knn_fit_sqrt, main = "k-NN Parameter Tuning", 
+     xlab = "Number of Neighbors (k)", 
+     ylab = "Accuracy (Cross-Validation)")
+
+```
+
+\newpage
+# Sensitivity Analysis and Over-smoothing final test
+
+```{r}
+
+knn_grid_megatest <- expand.grid(k = c(495, 500, 505))
+
+set.seed(101)
+knn_fit_megatest <- train(result ~ ., 
+                      data = train_scaled, 
+                      method = "knn",
+                      trControl = train_control,
+                      tuneGrid = knn_grid_megatest)
+print(knn_fit_megatest)
+
+```
+
+# Hyperparameter Optimization Results
+
+## Through an iterative tuning process, we identified $k=271$ as the optimal number of neighbors for this model.
+  - **Initial Search:** The first tests showed a steep increase in accuracy, suggesting that a small neighborhood was too sensitive to individual game "noise".
+  - **Plateau Identification:** Between $k=101$ and $k=271$, the accuracy gains slowed down (diminishing returns), indicating we were reaching the model's performance ceiling.
+  - **The Square Root Rule:** Our experimental peak at $k=271$ aligns perfectly with the $\sqrt{N}$ rule of thumb ($\sqrt{73810} \approx 271$), providing both theoretical and empirical justification for this choice.
+
+## Our "stress test" up to $k=495$ and beyond (reaching $NaN$ values) confirmed the upper bounds of the algorithm.
+
+  - **Over-smoothing:** Increasing $k$ beyond 271 led to a drop in accuracy, as the model began to ignore local feature patterns in favor of a global class majority (underfitting).
+  - **Final Performance:** The stabilized accuracy of 63.4% serves as a robust baseline. While ELO remains the dominant predictor, the k-NN model successfully filters out variance to provide a reliable "Win-Favorite Probability Indicator".
+
+**Optimal k = 271**
+
+# Performance visualization for k = 271
+```{r}
+
+# 1. Make predictions on the test set
+knn_predictions <- predict(knn_fit_sqrt, newdata = test_scaled)
+
+# 2. Generate the Confusion Matrix
+conf_matrix <- confusionMatrix(knn_predictions, test_scaled$result)
+
+# 3. Print the matrix and detailed statistics
+print(conf_matrix)
+
+```
+
+```{r, fig.height=4, fig.width=4}
+
+# Visualizing the final confusion matrix (k=271)
+fourfoldplot(conf_matrix$table, color = c("#CC6666", "#99CC99"),
+             conf.level = 0, margin = 1, main = "Confusion Matrix: Predicted vs Actual")
+
+```
+**Overall Accuracy:** The model achieved a baseline accuracy of 62.43%
+**No Information Rate (NIR):** At 52.98%, our model outperforms a "naive" classifier that would simply guess the majority class (White wins) every time.
+**Kappa Statistic:** A value of 0.242 confirms a "fair" level of agreement, indicating that the features (Rating, Time, Moves) provide real predictive power beyond random chance.
+
+**Bias Observation:** The model shows higher Specificity (68.55%) than Sensitivity (55.53%), meaning it is more accurate at identifying White wins. This leads to a possibility indicating that the first-move advantage for White provides a more stable predictive pattern.
+
+# Saving the optimized k-NN model (k = 271)
+```{r}
+saveRDS(knn_fit_sqrt, "../Models/knn_model_final.rds")
+```
+

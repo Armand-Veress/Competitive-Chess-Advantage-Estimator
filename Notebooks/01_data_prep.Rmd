@@ -1,0 +1,248 @@
+---
+title: "Data Preparation and Engineering"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## 1. Project Introduction and Data Collection
+For this machine learning project, we are analyzing high-level chess games played by elite players on the online Lichess platform. 
+
+**Data Source:** The dataset is sourced from the "Harezmi Lichess Elite Data" on Kaggle
+[https://www.kaggle.com/datasets/ahmeterdempamuk/harezmi-25-lichess-data?resource=download&select=cleaned_lichess_elite_2024-10_part2.pgn].
+
+**Selection :** Due to the massive volume of the full database (multiple years of monthly files), we have selected the data from second half of **October 2024** for this analysis to ensure a manageable sample of data (the latest update made to the dataset).
+
+**Data Format:** The raw data is in **PGN (Portable Game Notation)** format, which includes metadata (Elo ratings, Openings, Results) and the move sequences.
+
+## 2. Dataset Origin
+Upon further research, we identified the original source of our data: the **Lichess Elite Database** (nikonoel.fr) [https://database.nikonoel.fr/]. 
+
+* **Data Filtering**: This database only includes games between players rated at least 2500+ against opponents rated 2300+. 
+
+  While the Kaggle version we will be using has removed draws, understanding this origin allows us to better interpret the "Grandmaster-level" logic our models will face.
+  
+## 3. Project Scope
+The predicted outcome is not an indication of the result of the game (which is uncertain),
+but aims to go beyond the simple connection of higher rating => is a favorite to win.
+The prediction will be an indication of how much of a favorite is the player with 
+the higher rating based on the additional data and the type of game.
+Our models are designed not only for predictive accuracy but for interpretability, 
+aiming to explain the outcomes and underlying elements which led there.
+
+## 4. Environment Setup
+In this step, we load the necessary libraries for data manipulation and PGN parsing.
+
+Technical Note: During the initial setup, the bigchess library was unavailable for the current R version. We pivoted to an alternative parsing method to ensure data integrity.
+
+# Data Parsing of the rawGameData file from PGN
+## (with meta data in "[...]" brakets).
+
+```{r data parsing}
+
+# 1. Loading the essential library for data manipulation
+library(tidyverse)
+
+# 2. Reading the raw PGN file lines
+raw_lines <- readLines("../Data/rawGameData.pgn")
+
+# 3. Custom function to extract metadata from the PGN structure
+extract_tag <- function(lines, tag_name) {
+  tag_pattern <- paste0("\\[", tag_name)
+  tag_lines <- lines[grep(tag_pattern, lines)]
+  values <- gsub(paste0(".*\\[", tag_name, " \"(.*)\"\\].*"), "\\1", tag_lines)
+  return(values)
+}
+
+# 4. Extracting features for our Machine Learning models
+white_elo    <- as.numeric(extract_tag(raw_lines, "WhiteElo"))
+black_elo    <- as.numeric(extract_tag(raw_lines, "BlackElo"))
+results      <- extract_tag(raw_lines, "Result")
+eco_codes    <- extract_tag(raw_lines, "ECO")
+time_control <- extract_tag(raw_lines, "TimeControl")
+
+# 5. Extracting "moves" from the game text (regex for last "Number.")
+# We look for lines that don't start with "[" (actual moves)
+move_lines <- raw_lines[!startsWith(raw_lines, "[") & raw_lines != ""]
+
+# Regex finds all numbers followed by a dot, and we take the maximum for each game
+# Note: This is an estimation based on the last move number found
+moves <- sapply(move_lines, function(x) {
+  matches <- regmatches(x, gregexpr("[0-9]+(?=\\.)", x, perl = TRUE))
+  nums <- as.numeric(unlist(matches))
+  if(length(nums) > 0) max(nums) else NA
+})
+
+# 6. Aligning data into a structured table
+# Ensuring all vectors match in length
+min_len <- min(length(white_elo), length(black_elo), length(results), 
+               length(eco_codes), length(time_control), length(moves))
+
+chess_df <- data.frame(
+  white_elo    = head(white_elo, min_len),
+  black_elo    = head(black_elo, min_len),
+  result       = head(results, min_len),
+  eco          = head(eco_codes, min_len),
+  time_control = head(time_control, min_len),
+  moves        = head(as.numeric(moves), min_len),
+  stringsAsFactors = FALSE
+)
+
+# 7. Checking results
+table(chess_df$result)
+summary(chess_df$moves)
+
+```
+# Data Cleaning and Preparation
+
+**Note:** The time control for chess games is represented as a string of "n+m", where n is
+the number of seconds each player has at the beginning of the game and m is the
+number of seconds each player receives after making each move (increment per 
+move). The time control field which we will be using is an approximation of 
+total time per player: n + m * (number of moves).
+
+```{r}
+
+# 1. Splitting the time_control string into base seconds and increment
+# Using tidyr to handle the "+" separator
+chess_df <- chess_df %>%
+  separate(time_control, into = c("base_sec", "increment_sec"), 
+           sep = "\\+", fill = "right", convert = TRUE) %>%
+  mutate(
+    # Replacing missing increments with 0
+    increment_sec = replace_na(increment_sec, 0),
+    # Calculating the total estimated time available for the game
+    total_time = base_sec + (moves * increment_sec)
+  )
+
+# 2. Final Clean-up
+# Removing rows with NA and ensuring we only have decisive results
+chess_df <- chess_df %>%
+  filter(!is.na(total_time)) %>%
+  mutate(result = as.factor(result))
+
+# 3. Final review of our features
+summary(chess_df$total_time)
+
+```
+# Further Feature Engineering
+
+```{r}
+
+# 1. Calculating the Rating Difference
+# A positive value means White is stronger; negative means Black is stronger
+chess_df <- chess_df %>%
+  mutate(rating_diff = white_elo - black_elo)
+
+# 2. Calculating Average Rating (Level of the game)
+# This helps the model distinguish between a "low-tier" and a "top-tier" game
+chess_df <- chess_df %>%
+  mutate(avg_rating = (white_elo + black_elo) / 2)
+
+# 3. Setting 1-0 as the second level in result
+# so that probabilities are calculated for White winning
+chess_df$result <- factor(chess_df$result, levels = c("0-1", "1-0"))
+
+# 4. Final selection of relevant columns for Modeling
+final_chess_df <- chess_df %>%
+  select(result, rating_diff, avg_rating, moves, total_time)
+
+# Checking the final structure
+str(final_chess_df)
+
+```
+**Note:** ECO Feature was also discarded due to its complexity. It is a nominal 
+feature (does not offer information on the opening itself - it is more like an
+identification label) with no less then 500 categories (A00 -> E99);
+[* ECO (Chess Opening Code, used to classify opening variations based on the 
+first moves - Some openings are sharper / riskier then others, meaning they can 
+provide information influencing the game)]
+
+# Saving the Full Working Datasets
+
+```{r}
+# Saving the extended engineered dataset
+saveRDS(chess_df, file = "../Data/ExtendedGameData.rds")
+
+# Saving the final engineered dataset
+saveRDS(final_chess_df, file = "../Data/GameData.rds")
+
+# Final check of the first few rows
+head(final_chess_df)
+```
+
+# Data Split into Trainin and Testing Datasets
+
+```{r}
+
+# Data Partitioning
+
+library(caret)
+set.seed(101) 
+
+# Creating the 80/20 split index
+train_index <- createDataPartition(final_chess_df$result, p = 0.8, list = FALSE)
+
+# Partitioning the data
+train_data <- final_chess_df[train_index, ]
+test_data  <- final_chess_df[-train_index, ]
+
+# Summary of the split
+cat("Training observations:", nrow(train_data), "\nTesting observations:", nrow(test_data))
+
+```
+# Saving Partitioned Training & Testing Datasets
+
+```{r}
+saveRDS(train_data, file = "../Data/GameData_train.rds")
+saveRDS(test_data, file = "../Data/GameData_test.rds")
+```
+
+# Scaling the Datasets
+
+```{r}
+
+# 1. Create scaling model using only the mean and standard deviation from the 
+# training set to avoid data leaks
+scaling_model <- preProcess(train_data, method = c("center", "scale"))
+
+# 2. We apply the scale model to both training and testing data
+train_data_scaled <- predict(scaling_model, train_data)
+test_data_scaled <- predict(scaling_model, test_data)
+
+# Verification: Check if means are close to 0 and SDs are close to 1
+summary(train_data_scaled)
+
+# Saving the Scaling Model to use for Dashboard Input
+saveRDS(scaling_model, "../Models/scaling_model.rds")
+
+```
+
+# Saving Partitioned Training & Testing Datasets
+
+```{r}
+saveRDS(train_data_scaled, file = "../Data/scaledData_train.rds")
+saveRDS(test_data_scaled, file = "../Data/scaledData_test.rds")
+```
+
+
+## 5. Final features list and description
+
+**1. Result** (stored as labels from the chess notation 1-0 / 0-1):
+    - 1-0 = White won
+    - 0-1 = Black won
+**2. Rating difference** (obtained from the subtraction of the players ELO rating, 
+which is an indicator of the player's strength - updated every game based on the 
+result and rating difference):
+    - negative number (- / < 0) = black has higher rating (is a favorite)
+    - positive number (+ / > 0) = white has higher rating (is a favorite)
+**3. Average Rating** (an indicator of the strength of both players - the strength 
+of the game);
+**4. Number of moves** played in the game (could prove useful in detecting results 
+based on unusual or unexpected mistakes / blunders; ex. a game with less < 15 
+moves is a clear indication of an unexpected event)
+**5. Total time** (Approx. of the total time based on starting time and increment);
+
+    

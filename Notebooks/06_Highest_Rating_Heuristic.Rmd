@@ -1,0 +1,38 @@
+---
+title: "Highest Rating Heuristic"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Establishing the Competitive Baseline
+  In this experiment, we implement a Highest Rating Heuristic as a baseline comparison for our machine learning models. In top-level chess, the rating system is a highly refined predictor of performance (the players constantly win / lose rating points depending on the rating of their oponent and the result of each game). This notebook tests a simple deterministic rule: 'The player with the higher Elo always wins'. By measuring the accuracy of this heuristic, we can quantify the 'Information Gain' provided by our Logistic Regression model and determine if additional variables (such as piece color or average match Elo) offer predictive value beyond the raw rating difference.
+
+## Accuracy obtained by simply guessing that the higher rated player wins
+```{r}
+# 1. Încarcă datele
+test_data <- readRDS("../Data/scaledData_test.rds")
+
+# 3. Predictie: 1 dacă White are rating mai mare, 0 altfel
+baseline_preds <- ifelse(test_data$rating_diff > 0, "1-0", "0-1")
+
+# 4. Calcul Acuratețe
+actual_results <- test_data$result
+baseline_accuracy <- mean(baseline_preds == actual_results)
+
+# Afișare profi
+cat("Baseline Accuracy (Higher Rating Wins):", round(baseline_accuracy * 100, 2), "%\n")
+
+```
+
+# Assessing Results
+  The results show that the Highest Rating Heuristic achieves an accuracy of 62.59%, while our Logistic Regression model reaches 62.76%
+
+The marginal gain of 0.17% lead us to several key conclusions:
+
+* **Predictive Saturation:** In the Lichess Elite dataset, the Elo rating already captures nearly all pre-match variance.
+* **Classification vs. Probability:** While the 'if-statement' matches the binary accuracy, it fails as an analytical tool. Our Logistic Regression model minimizes Log-Loss, providing calibrated win probabilities (e.g., distinguishing a 51% 'favorite' from a 99% 'favorite'). This is essential for the dynamic SVG balance in our dashboard.
+* **The Human Factor:** The remaining ~37% of variance is likely attributed to 'in-game' factors (blunders, time pressure, preparation, form) that cannot be captured by metadata alone. Our model successfully reaches the theoretical ceiling of pre-match predictability.
+

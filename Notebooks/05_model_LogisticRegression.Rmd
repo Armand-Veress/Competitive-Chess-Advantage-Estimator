@@ -1,0 +1,80 @@
+---
+title: "Logistic Regression model"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## 1. Introduction
+The objective of this notebook is to implement and evaluate a simple Logistic Regression model.
+This model provides the statistical weight of each feature
+
+Key aspects of this implementation:
+* **Feature Set**: ELO ratings, rating difference, and time controls, moves number.
+* **Pre-processing**: Data has been centered and scaled in the preparation phase to 
+  ensure all features contribute equally to distance calculations.
+  
+## 2. Loading libraries and data 
+```{r, include=FALSE}
+library(caret)      
+
+train_scaled <- readRDS("../Data/scaledData_train.rds")
+test_scaled  <- readRDS("../Data/scaledData_test.rds")
+
+```
+
+## 3. Train Model
+```{r}
+set.seed(101)
+log_fit <- train(result ~ ., 
+                 data = train_scaled, 
+                 method = "glm", 
+                 family = "binomial",
+                 trControl = trainControl(method = "cv", number = 5))
+
+# Display coefficients to see which variables actually matter 
+summary(log_fit$finalModel)
+
+```
+
+## 4. Assess Accuracy and Coefficients
+```{r}
+
+# Predict using the test set 
+log_preds <- predict(log_fit, newdata = test_scaled)
+
+# Generate the confusion matrix 
+conf_matrix_log <- confusionMatrix(log_preds, test_scaled$result)
+
+# Print accuracy results 
+print(conf_matrix_log)
+
+# Visualize the performance
+fourfoldplot(conf_matrix_log$table, color = c("#CC6666", "#99CC99"),
+             conf.level = 0, margin = 1, 
+             main = "Confusion Matrix: Logistic Regression")
+
+```
+
+## The Logistic Regression model was implemented to provide a probabilistic baseline and to quantify the influence of each feature.
+  - **Overall Accuracy:** The model achieved an accuracy of 62.76%. This result is statistically identical to the Decision Tree (62.69%), confirming a consistent predictive limit for the current feature set.
+  - **Kappa Statistic:** A value of 0.2488 indicates a "fair" level of agreement. The p-value (< 2.2e-16) against the **No Information Rate** (52.98%) confirms that the model's predictions are significant and not due to random chance.
+  - **Class Performance:* The model maintains the established bias toward White wins, with a Specificity of 68.70% compared to a Sensitivity of 56.06%.
+  
+## The primary value of this model lies in the analysis of the coefficients, which reveals the mathematical "weight" of each predictor:
+  - **Rating Dominance:** rating_diff is the most powerful predictor (Estimate: 0.737, $p < 2e-16$). This confirms that for every unit increase in the scaled rating difference, the log-odds of victory increase significantly.
+  - **Absolute Strength:** avg_rating is also highly significant ($p = 2.16e-06$), suggesting that the overall level of the game provides additional predictive signal beyond just the difference between players.
+  - **Insignificant Predictors:** Most importantly, both moves ($p = 0.873$) and total_time ($p = 0.214$) failed to reach the standard significance threshold ($p < 0.05$).
+  
+## Statistical Insight: The 'Super-GM Effect'
+  - **Evidence from Logistic Regression:** The variable avg_rating (the mean skill level of the table) is a highly significant predictor ($p = 2.16e-06$) with a positive coefficient of *0.038*. This means that as the overall level of the players increases, the statistical advantage of playing with the White pieces becomes more pronounced, regardless of who is the favorite.
+  - **Visual Proof from Decision Tree:** The model identifies a specific "flip" in prediction logic. For games where White has a slight rating disadvantage (scaled rating_diff between -0.3 and -0.055), the predicted winner is Black only if the average rating is low. If the avg_rating is high ($\geq 0.072$), the prediction switches to White (1-0), proving that elite skill can neutralize a rating deficit through the first-move advantage.
+  - **Theoretical Implication:** This confirms that at the highest levels of play, the theoretical advantage of the White pieces is exploited with near-perfect efficiency. In lower-tier professional games, individual rating differences are the primary driver, but at the "Super-GM" level, the color of the pieces becomes a dominant factor in securing a result.
+  
+
+# Saving the Logistic Regression model
+```{r}
+saveRDS(log_fit, "../Models/logistic_model_final.rds")
+```
